@@ -71,7 +71,7 @@ export function useTheme() {
   return theme;
 }
 
-const PATHS = { check: 'M20 6 9 17l-5-5', x: 'M18 6 6 18M6 6l12 12', plus: 'M5 12h14M12 5v14', play: 'M6 4l14 8-14 8z', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', load: 'M12 3a9 9 0 1 0 9 9', back: 'M15 18l-6-6 6-6', chat: 'M5 5h14v11h-8l-4 4v-4H5z', folder: 'M3 6h6l2 2h10v11H3z', sound: 'M4 9h4l5-4v14l-5-4H4zM16.5 9a4 4 0 0 1 0 6M19.5 6a8 8 0 0 1 0 12', mute: 'M4 9h4l5-4v14l-5-4H4zM17 9.5l5 5M22 9.5l-5 5', alert: 'M12 8v5M12 16.5v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18' };
+const PATHS = { check: 'M20 6 9 17l-5-5', x: 'M18 6 6 18M6 6l12 12', plus: 'M5 12h14M12 5v14', play: 'M6 4l14 8-14 8z', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', load: 'M12 3a9 9 0 1 0 9 9', back: 'M15 18l-6-6 6-6', chat: 'M5 5h14v11h-8l-4 4v-4H5z', folder: 'M3 6h6l2 2h10v11H3z', sound: 'M4 9h4l5-4v14l-5-4H4zM16.5 9a4 4 0 0 1 0 6M19.5 6a8 8 0 0 1 0 12', mute: 'M4 9h4l5-4v14l-5-4H4zM17 9.5l5 5M22 9.5l-5 5', alert: 'M12 8v5M12 16.5v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18', code: 'M9 8l-4 4 4 4M15 8l4 4-4 4', info: 'M12 11v5M12 8v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18', braces: 'M9 4H8a2 2 0 0 0-2 2v3a3 3 0 0 1-2 3 3 3 0 0 1 2 3v3a2 2 0 0 0 2 2h1M15 4h1a2 2 0 0 1 2 2v3a3 3 0 0 0 2 3 3 3 0 0 0-2 3v3a2 2 0 0 1-2 2h-1', table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 5v14', file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6' };
 export const Icon = ({ name }) => (
   <svg class={`icon ${name === 'load' ? 'spin' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
     <path d={PATHS[name]} />

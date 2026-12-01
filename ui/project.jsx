@@ -3,7 +3,7 @@ import { Chat } from './chat.jsx';
 import { Editor } from './editor.jsx';
 import { api, Icon, Problem, Prose, useAction, useDebounced } from './lib.jsx';
 import { diffLines, fold } from './diff.js';
-import { Clock, Console, OLDER, remember, Splitter, width } from './pad.jsx';
+import { Clock, Close, Console, OLDER, remember, side, Splitter, tracks, usePanes, Views, width } from './pad.jsx';
 import { Feedback, Source } from './parts.jsx';
 import { Revise } from './add.jsx';
 
@@ -18,6 +18,8 @@ const COMMAND = { main: 'python3 main.py', tests: 'python3 -m unittest discover 
 
 const modeOf = (p) => MODE[p.split('.').pop()] ?? 'plain';
 // Folders first at every level, then names, like an IDE.
+const KINDS = { py: 'code', md: 'info', json: 'braces', csv: 'table' };
+const ext = (p) => p.split('.').pop().toLowerCase();
 const sortKey = (p) => p.split('/').map((s, i, a) => (i < a.length - 1 ? '0' : '1') + s).join('/');
 export const listing = (files) => Object.keys(files).sort().map((p) => `### ${p}\n\`\`\`\n${files[p]}\n\`\`\``).join('\n\n');
 
@@ -35,6 +37,7 @@ function Tree({ files, open, onOpen, changed }) {
     rows.push(
       <li key={p} style={{ '--depth': parts.length - 1 }}>
         <button aria-current={p === open ? 'true' : undefined} onClick={() => onOpen(p)}>
+          <span class={`ft ft-${ext(p)}`}><Icon name={KINDS[ext(p)] ?? 'file'} /></span>
           {parts.at(-1)}
           {changed(p) && <span class="edited" title="Changed"><span class="sr">, changed</span></span>}
         </button>
@@ -132,6 +135,9 @@ export function Project({ set, problem, at, load }) {
   const [rightWidth, setRightWidth] = useState(() => width('project-right', 460));
   const [chatHeight, setChatHeight] = useState(() => width('project-chat', Math.round(innerHeight * 0.3)));
   const [bottomHeight, setBottomHeight] = useState(() => width('project-bottom', Math.round(innerHeight * 0.25)));
+  const panes = usePanes('project-closed');
+  const reveal = (k) => (setRight(k), panes.show('Terminal'));
+  const [explorer, instructions, chatOpen, terminal] = ['Explorer', 'Instructions', 'Chat', 'Terminal'].map(panes.shown);
   const [out, setOut] = useState(null);
   const [review, setReview] = useState(null);
   const [feedback, setFeedback] = useState(problem.feedback);
@@ -154,7 +160,7 @@ export function Project({ set, problem, at, load }) {
   work.current = () => ({ language: 'python', code: listing(files), outcome: summary() });
 
   const exec = useAction(async (mode) => {
-    setRight('terminal');
+    reveal('terminal');
     setOut({ ...(await api('POST', `${at}/project/${mode}`, { files })), mode, files });
   });
   const clock = useAction(async (action, minutes) => {
@@ -162,7 +168,7 @@ export function Project({ set, problem, at, load }) {
     await load();
   });
   const finish = useAction(async () => {
-    setRight('review');
+    reveal('review');
     const r = { ...(await api('POST', `${at}/project/submit`, { files })), files };
     setReview(r);
     await api('POST', `${at}/session`, { action: 'end' });
@@ -229,26 +235,34 @@ export function Project({ set, problem, at, load }) {
     </div>
   );
   return (
-    <div class="pad project" style={{ '--left': `${leftWidth}px`, '--right': `${rightWidth}px`, '--chat': `${chatHeight}px`, '--bottom': `${bottomHeight}px` }}>
+    <div class="pad project" style={{ '--left': `${leftWidth}px`, '--right': `${rightWidth}px`, '--chat': `${chatHeight}px`, '--bottom': `${bottomHeight}px`, gridTemplateColumns: tracks([explorer && side(leftWidth), 'minmax(280px, 1fr)', (instructions || chatOpen) && side(rightWidth)]), gridTemplateRows: `auto ${tracks(['minmax(0, 1fr)', terminal && 'minmax(0, var(--bottom))'])}` }}>
       <div class="padbar">
-        <a class="row small second back" href={`#/sets/${set.id}`}>
-          <Icon name="back" />
-          {set.intake.company}
-        </a>
+        <div class="row padleft">
+          <a class="row small second back" href={`#/sets/${set.id}`}>
+            <Icon name="back" />
+            {set.intake.company}
+          </a>
+          <Views names={['Explorer', 'Instructions', 'Chat', 'Terminal']} panes={panes} />
+        </div>
         <Clock session={problem.session} act={clock.run} busy={clock.busy || busy} start={60} />
         <button class="btn stop" disabled={busy} onClick={() => finish.run()}>{ended ? 'Review again' : 'Finish interview'}</button>
       </div>
 
-      <section class="padside" aria-label="Explorer">
-        <div class="row between">
-          <h2 class="small second">Explorer</h2>
-          <button class="btn bare" aria-label="New file" title="New file" onClick={create}>
-            <Icon name="plus" />
-          </button>
-        </div>
-        <Tree files={files} open={open} onOpen={pick} changed={changed} />
-      </section>
-      <Splitter name="explorer" side="left" size={leftWidth} onSize={(w) => (setLeftWidth(w), remember('project-left', w))} />
+      {explorer && (
+        <section class="padside" aria-label="Explorer">
+          <div class="row between">
+            <h2 class="small second">Explorer</h2>
+            <span class="row">
+              <button class="btn bare" aria-label="New file" title="New file" onClick={create}>
+                <Icon name="plus" />
+              </button>
+              <Close name="Explorer" panes={panes} />
+            </span>
+          </div>
+          <Tree files={files} open={open} onOpen={pick} changed={changed} />
+        </section>
+      )}
+      {explorer && <Splitter name="explorer" side="left" size={leftWidth} max={Math.min(760, innerWidth / 2 - 160)} onSize={(w) => (setLeftWidth(w), remember('project-left', w))} />}
       <section class="padedit" aria-label="Code">
         <div class="padtabs">
           <span class="mono" title={open}>
@@ -265,10 +279,14 @@ export function Project({ set, problem, at, load }) {
         </div>
         <Editor key={`${open} ${resets}`} language={modeOf(open)} value={files[open] ?? ''} onChange={(text) => change({ ...files, [open]: text })} onRun={() => !busy && exec.run('main')} onSelect={(s) => setSelection(s && { ...s, path: open })} />
       </section>
-      <Splitter name="instructions" side="right" size={rightWidth} onSize={(w) => (setRightWidth(w), remember('project-right', w))} />
+      {(instructions || chatOpen) && <Splitter name="instructions" side="right" size={rightWidth} max={Math.min(760, innerWidth / 2 - 160)} onSize={(w) => (setRightWidth(w), remember('project-right', w))} />}
 
-      <div class="padright">
-        <section class="padside" aria-label="Instructions">
+      {(instructions || chatOpen) && <div class="padright" style={{ gridTemplateRows: tracks([instructions && 'minmax(0, 1fr)', chatOpen && (instructions ? 'minmax(0, var(--chat))' : 'minmax(0, 1fr)')]) }}>
+        {instructions && <section class="padside" aria-label="Instructions">
+          <div class="row between">
+            <h2 class="small second">Instructions</h2>
+            <Close name="Instructions" panes={panes} />
+          </div>
           <div class="stack">
             <h1>{problem.title}</h1>
             <Source set={set} problem={problem} />
@@ -277,22 +295,23 @@ export function Project({ set, problem, at, load }) {
             <Problem>{next.error}</Problem>
             <p class="small second">Python 3 with the standard library. Run main runs main.py, Run tests runs everything in tests/. Hidden tests run when you finish.</p>
           </div>
-        </section>
-        <Splitter name="chat" side="bottom" size={chatHeight} min={120} max={Math.round(innerHeight / 2)} onSize={(h) => (setChatHeight(h), remember('project-chat', h))} />
-        <Chat key={talk} presence={talk === 'chat'} head={talk === 'chat' ? head : <>{head}{modes}</>} channel={talk} fields={{ mode, selection: selection ?? undefined }} note={selection && (
+        </section>}
+        {instructions && chatOpen && <Splitter name="chat" side="bottom" size={chatHeight} min={120} max={Math.round(innerHeight / 2)} onSize={(h) => (setChatHeight(h), remember('project-chat', h))} />}
+        {chatOpen && <Chat key={talk} onClose={() => panes.toggle('Chat')} presence={talk === 'chat'} head={talk === 'chat' ? head : <>{head}{modes}</>} channel={talk} fields={{ mode, selection: selection ?? undefined }} note={selection && (
           <p class="selnote small">
             <span><span class="mono">{selection.path} lines {selection.from}-{selection.to}</span> is selected and goes with your message</span>
             <button class="btn bare" aria-label="Do not send the selection" onClick={() => setSelection(null)}><Icon name="x" /></button>
           </p>
-        )} extra={(m) => m.edits?.map((e) => <Edit key={e.id} edit={e} files={files} onPick={decide.run} busy={decide.busy} />)} title={talk === 'chat' ? 'Interviewer' : 'AI assistant'} intro={talk === 'chat' ? INTRO : HELPER[mode]} placeholder={talk === 'chat' ? 'Talk to your interviewer' : mode === 'edit' ? 'Ask the assistant to change code' : 'Ask the AI assistant'} setId={set.id} problem={problem} at={at} work={work} reload={load} />
-      </div>
-      <Splitter name="terminal" side="bottom" size={bottomHeight} min={120} max={Math.round(innerHeight / 2)} onSize={(h) => (setBottomHeight(h), remember('project-bottom', h))} />
-      <section class="padpanel" aria-label="Terminal and review">
+        )} extra={(m) => m.edits?.map((e) => <Edit key={e.id} edit={e} files={files} onPick={decide.run} busy={decide.busy} />)} title={talk === 'chat' ? 'Interviewer' : 'AI assistant'} intro={talk === 'chat' ? INTRO : HELPER[mode]} placeholder={talk === 'chat' ? 'Talk to your interviewer' : mode === 'edit' ? 'Ask the assistant to change code' : 'Ask the AI assistant'} setId={set.id} problem={problem} at={at} work={work} reload={load} />}
+      </div>}
+      {terminal && <Splitter name="terminal" side="bottom" size={bottomHeight} min={120} max={Math.round(innerHeight / 2)} onSize={(h) => (setBottomHeight(h), remember('project-bottom', h))} />}
+      {terminal && <section class="padpanel" aria-label="Terminal and review">
         <div class="row between wrap">
           <div class="cases" role="group" aria-label="Show">
             <button class="case" aria-pressed={right === 'terminal'} onClick={() => setRight('terminal')}>Terminal</button>
             <button class="case" aria-pressed={right === 'review'} onClick={() => setRight('review')}>Review</button>
           </div>
+          <Close name="Terminal" panes={panes} />
         </div>
         <div class="stack" aria-live="polite">
           <Problem>{exec.error || clock.error || finish.error || decide.error}</Problem>
@@ -350,7 +369,7 @@ export function Project({ set, problem, at, load }) {
             </>
           )}
         </div>
-      </section>
+      </section>}
     </div>
   );
 }

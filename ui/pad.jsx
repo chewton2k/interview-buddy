@@ -38,6 +38,34 @@ export function Splitter({ name, side, size, onSize, min = 220, max = 760 }) {
   return <div class={`splitter ${across ? 'across' : ''}`} role="separator" aria-orientation={across ? 'horizontal' : 'vertical'} aria-label={`Resize ${name}`} aria-valuenow={size} aria-valuemin={min} aria-valuemax={max} tabIndex={0} onPointerDown={drag} onKeyDown={key} />;
 }
 
+/** Panes the candidate closed, remembered per layout, so they come back as they were left. */
+export function usePanes(key) {
+  const [closed, setClosed] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(key)) ?? [];
+    } catch {
+      return [];
+    }
+  });
+  const save = (next) => (setClosed(next), remember(key, JSON.stringify(next)));
+  return { shown: (n) => !closed.includes(n), toggle: (n) => save(closed.includes(n) ? closed.filter((x) => x !== n) : [...closed, n]), show: (n) => closed.includes(n) && save(closed.filter((x) => x !== n)) };
+}
+/** Brings a closed pane back, or closes an open one. */
+export const Views = ({ names, panes }) => (
+  <div class="cases views" role="group" aria-label="Panes">
+    {names.map((n) => <button key={n} class="case" aria-pressed={panes.shown(n)} onClick={() => panes.toggle(n)}>{n}</button>)}
+  </div>
+);
+export const Close = ({ name, panes }) => (
+  <button class="btn bare" aria-label={`Close ${name}`} title={`Close ${name}`} onClick={() => panes.toggle(name)}>
+    <Icon name="x" />
+  </button>
+);
+// Each side pane leaves the middle at least about 280px however wide it is dragged.
+export const side = (w) => `min(${w}px, calc(50vw - 160px))`;
+/** Grid tracks for the open panes, with an 8px handle between neighbours. */
+export const tracks = (list) => list.filter(Boolean).join(' 8px ');
+
 const pad2 = (n) => String(Math.floor(n)).padStart(2, '0');
 const span = (ms) => `${pad2(ms / 60000)}:${pad2((ms / 1000) % 60)}`;
 
@@ -234,6 +262,9 @@ export function Pad({ set, problem, at, load }) {
   const [leftWidth, setLeftWidth] = useState(() => width('pad-left', 380));
   const [rightWidth, setRightWidth] = useState(() => width('pad-right', 400));
   const [chatHeight, setChatHeight] = useState(() => width('pad-chat', Math.round(innerHeight * 0.4)));
+  const panes = usePanes('pad-closed');
+  const reveal = (k) => (setRight(k), panes.show('Output'));
+  const [instructions, output, interviewer] = ['Instructions', 'Output', 'Interviewer'].map(panes.shown);
   const [out, setOut] = useState(null);
   const [tested, setTested] = useState(null);
   const [review, setReview] = useState(null);
@@ -254,11 +285,11 @@ export function Pad({ set, problem, at, load }) {
   work.current = () => ({ language, code: now, outcome: summary() });
 
   const run = useAction(async () => {
-    setRight('output');
+    reveal('output');
     setOut({ ...(await api('POST', `${at}/program`, { language, code: now })), language, code: now });
   });
   const test = useAction(async () => {
-    setRight('tests');
+    reveal('tests');
     setTested({ ...(await api('POST', `${at}/run`, { language, code: now })), language, code: now });
   });
   const clock = useAction(async (action, minutes) => {
@@ -266,7 +297,7 @@ export function Pad({ set, problem, at, load }) {
     await load();
   });
   const finish = useAction(async () => {
-    setRight('review');
+    reveal('review');
     const r = { ...(await api('POST', `${at}/submit`, { language, code: now })), language, code: now };
     setReview(r);
     await api('POST', `${at}/session`, { action: 'end' });
@@ -276,6 +307,7 @@ export function Pad({ set, problem, at, load }) {
   });
   const analyze = useAction(async () => {
     setLeft('analysis');
+    panes.show('Instructions');
     await api('POST', `${at}/analyze`, work.current());
     await load();
   });
@@ -284,24 +316,32 @@ export function Pad({ set, problem, at, load }) {
   const passed = review && review.results.every((r) => r.status === 'pass');
 
   return (
-    <div class={`pad ${left}`} style={{ '--left': `${left === 'analysis' ? Math.max(leftWidth, 560) : leftWidth}px`, '--right': `${rightWidth}px`, '--chat': `${chatHeight}px` }}>
+    <div class={`pad ${left}`} style={{ '--left': `${left === 'analysis' ? Math.max(leftWidth, 560) : leftWidth}px`, '--right': `${rightWidth}px`, '--chat': `${chatHeight}px`, gridTemplateColumns: tracks([instructions && side(left === 'analysis' ? Math.max(leftWidth, 560) : leftWidth), 'minmax(280px, 1fr)', (output || interviewer) && side(rightWidth)]) }}>
       <div class="padbar">
-        <a class="row small second back" href={`#/sets/${set.id}`}>
-          <Icon name="back" />
-          {set.intake.company}
-        </a>
+        <div class="row padleft">
+          <a class="row small second back" href={`#/sets/${set.id}`}>
+            <Icon name="back" />
+            {set.intake.company}
+          </a>
+          <Views names={['Instructions', 'Output', 'Interviewer']} panes={panes} />
+        </div>
         <Clock session={problem.session} act={clock.run} busy={clock.busy || busy} />
         <button class="btn stop" disabled={busy} onClick={() => finish.run()}>{ended ? 'Review again' : 'Finish interview'}</button>
       </div>
 
-      <section class="padside" aria-label="Instructions">
-        <div class="cases" role="group" aria-label="Show">
-          <button class="case" aria-pressed={left === 'instructions'} onClick={() => setLeft('instructions')}>Instructions</button>
-          <button class="case" aria-pressed={left === 'analysis'} onClick={() => setLeft('analysis')}>Analysis</button>
-        </div>
-        {left === 'instructions' ? <Instructions set={set} problem={problem} load={load} /> : <Analysis problem={problem} at={at} analyze={analyze} reload={load} />}
-      </section>
-      <Splitter name="instructions" side="left" size={leftWidth} onSize={(w) => (setLeftWidth(w), remember('pad-left', w))} />
+      {instructions && (
+        <section class="padside" aria-label="Instructions">
+          <div class="row between">
+            <div class="cases" role="group" aria-label="Show">
+              <button class="case" aria-pressed={left === 'instructions'} onClick={() => setLeft('instructions')}>Instructions</button>
+              <button class="case" aria-pressed={left === 'analysis'} onClick={() => setLeft('analysis')}>Analysis</button>
+            </div>
+            <Close name="Instructions" panes={panes} />
+          </div>
+          {left === 'instructions' ? <Instructions set={set} problem={problem} load={load} /> : <Analysis problem={problem} at={at} analyze={analyze} reload={load} />}
+        </section>
+      )}
+      {instructions && <Splitter name="instructions" side="left" size={leftWidth} max={Math.min(760, innerWidth / 2 - 160)} onSize={(w) => (setLeftWidth(w), remember('pad-left', w))} />}
       <section class="padedit" aria-label="Your code">
         <div class="padtabs">
           <span class="mono">{FILES[language]}</span>
@@ -328,17 +368,20 @@ export function Pad({ set, problem, at, load }) {
         </div>
         <Editor key={`${language} ${resets}`} language={language} value={now} onChange={(text) => change(language, { ...code, [language]: text })} onRun={() => !busy && run.run()} />
       </section>
-      <Splitter name="output" side="right" size={rightWidth} onSize={(w) => (setRightWidth(w), remember('pad-right', w))} />
+      {(output || interviewer) && <Splitter name="output" side="right" size={rightWidth} max={Math.min(760, innerWidth / 2 - 160)} onSize={(w) => (setRightWidth(w), remember('pad-right', w))} />}
 
-      <div class="padright">
-        <section class="padpanel" aria-label="Output and tests">
+      {(output || interviewer) && <div class="padright" style={{ gridTemplateRows: tracks([output && 'minmax(0, 1fr)', interviewer && (output ? 'minmax(0, var(--chat))' : 'minmax(0, 1fr)')]) }}>
+        {output && <section class="padpanel" aria-label="Output and tests">
           <div class="row between wrap">
             <div class="cases" role="group" aria-label="Show">
               {Object.entries(tabs).map(([k, label]) => (
                 <button key={k} class="case" aria-pressed={right === k} onClick={() => setRight(k)}>{label}</button>
               ))}
             </div>
-            {right === 'tests' && <button class="btn" disabled={busy} onClick={() => test.run()}>Run tests</button>}
+            <span class="row">
+              {right === 'tests' && <button class="btn" disabled={busy} onClick={() => test.run()}>Run tests</button>}
+              <Close name="Output" panes={panes} />
+            </span>
           </div>
           <div class="stack" aria-live="polite">
             <Problem>{run.error || test.error || clock.error || finish.error}</Problem>
@@ -380,10 +423,10 @@ export function Pad({ set, problem, at, load }) {
               </>
             )}
           </div>
-        </section>
-        <Splitter name="interviewer" side="bottom" size={chatHeight} min={120} max={Math.round(innerHeight * 0.7)} onSize={(h) => (setChatHeight(h), remember('pad-chat', h))} />
-        <Chat presence title="Interviewer" intro={INTRO} placeholder="Talk to your interviewer" setId={set.id} problem={problem} at={at} work={work} reload={load} />
-      </div>
+        </section>}
+        {output && interviewer && <Splitter name="interviewer" side="bottom" size={chatHeight} min={120} max={Math.round(innerHeight * 0.7)} onSize={(h) => (setChatHeight(h), remember('pad-chat', h))} />}
+        {interviewer && <Chat presence title="Interviewer" intro={INTRO} placeholder="Talk to your interviewer" setId={set.id} problem={problem} at={at} work={work} reload={load} onClose={() => panes.toggle('Interviewer')} />}
+      </div>}
     </div>
   );
 }

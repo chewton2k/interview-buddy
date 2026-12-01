@@ -52,7 +52,7 @@ export function Chat({ setId, problem, at, work, reload, onClose, presence, head
           </button>
         )}
         {onClose && (
-          <button class="btn bare" aria-label="Close ask" onClick={onClose}>
+          <button class="btn bare" aria-label={`Close ${title}`} title={`Close ${title}`} onClick={onClose}>
             <Icon name="x" />
           </button>
         )}
