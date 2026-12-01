@@ -110,6 +110,11 @@ export function SetPage({ params: [id] }) {
     await api('POST', `/sets/${id}${path}/retry`);
     await load();
   });
+  const remove = useAction(async (p) => {
+    if (!confirm(`Delete "${p.title}" and everything you wrote for it?`)) return;
+    await api('DELETE', `/sets/${id}/problems/${p.id}`);
+    await load();
+  });
   const set = value?.set;
   useEffect(() => void (set && (document.title = `${set.intake.company}, Interview Buddy`)), [set]);
   if (!set) return <div class="page"><Problem>{error}</Problem></div>;
@@ -129,7 +134,7 @@ export function SetPage({ params: [id] }) {
         </div>
         {set.status === 'ready' && <span class="count second">{solved(set.problems.filter((p) => p.progress === 'solved').length, set.problems.length)}</span>}
       </div>
-      <Problem>{error || retry.error}</Problem>
+      <Problem>{error || retry.error || remove.error}</Problem>
       <div class={sheet ? 'desk' : ''}>
         {sheet && (
           <article class="sheet" tabIndex={0} aria-label="Job posting">
@@ -164,7 +169,7 @@ export function SetPage({ params: [id] }) {
           {set.problems.length > 0 && (
             <ol class="list">
               {set.problems.map((p, i) => (
-                <li key={p.id} class={over === i ? 'over' : ''} onMouseEnter={() => setOver(i)} onMouseLeave={() => setOver(null)}>
+                <li key={p.id} class={`${over === i ? 'over' : ''} ${['ready', 'failed'].includes(p.status) ? 'del' : ''}`} onMouseEnter={() => setOver(i)} onMouseLeave={() => setOver(null)}>
                   {p.status === 'ready' ? (
                     <a class="item" href={`#/sets/${id}/${p.id}`} onFocus={() => setOver(i)} onBlur={() => setOver(null)}>
                       <span class="n">{i + 1}</span>
@@ -187,6 +192,11 @@ export function SetPage({ params: [id] }) {
                         </div>
                       )}
                     </div>
+                  )}
+                  {['ready', 'failed'].includes(p.status) && (
+                    <button class="btn bare" aria-label={`Delete ${p.title}`} disabled={remove.busy} onClick={() => remove.run(p)}>
+                      <Icon name="trash" />
+                    </button>
                   )}
                 </li>
               ))}

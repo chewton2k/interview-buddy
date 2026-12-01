@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Editor } from './editor.jsx';
 import { api, Icon, Problem, useAction, useDebounced } from './lib.jsx';
+import { remember, Splitter, width } from './pad.jsx';
 
 const ALLOW = { sandbox: 'allow-scripts allow-forms', allow: 'focus-without-user-activation *' };
 
@@ -61,6 +62,7 @@ export function InterfaceWork({ problem, at, work, analyze, Feedback }) {
   const [html, setHtml] = useState(draft.code?.html ?? body.starter);
   // Nothing runs until asked, so a page that hangs cannot lock anyone out of the problem.
   const [live, setLive] = useState(null);
+  const [height, setHeight] = useState(() => width('ui-results', Math.round(innerHeight * 0.5)));
   const [tests, setTests] = useState(null);
   const [shown, setShown] = useState(null);
   const [feedback, setFeedback] = useState(problem.feedback);
@@ -87,7 +89,7 @@ export function InterfaceWork({ problem, at, work, analyze, Feedback }) {
   work.current = () => ({ language: 'html', code: html, outcome });
   const ask = useAction(async () => setFeedback((await api('POST', `${at}/feedback`, { answer: html, outcome })).feedback));
   return (
-    <section class="work interface" aria-label="Your solution">
+    <section class="work interface" aria-label="Your solution" style={{ '--results': `${height}px` }}>
       <div class="bar">
         <span class="small second">HTML, CSS and JavaScript</span>
         <button
@@ -108,6 +110,7 @@ export function InterfaceWork({ problem, at, work, analyze, Feedback }) {
         <button class="btn primary" disabled={!tests?.length || submit.busy} onClick={() => submit.run()}>Submit</button>
       </div>
       <Editor key={resets} language="html" value={html} onChange={change} onRun={show} />
+      <Splitter name="preview" side="bottom" size={height} min={160} max={Math.max(200, innerHeight - 280)} onSize={(h) => (setHeight(h), remember('ui-results', h))} />
       <div class="results">
         <div class="stack">
           {live ? <Preview key={live.n} html={live.html} /> : <p class="second">Run to see your page</p>}

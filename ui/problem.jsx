@@ -6,12 +6,13 @@ import { Analysis } from './analysis.jsx';
 import { Chat } from './chat.jsx';
 import { Editor } from './editor.jsx';
 import { api, Icon, Line, Problem, Prose, useAction, useDebounced, useSet } from './lib.jsx';
-import { Pad } from './pad.jsx';
+import { Pad, remember, Splitter, width } from './pad.jsx';
 import { Project } from './project.jsx';
 import { Feedback, Figure, Source } from './parts.jsx';
+import { Revise } from './add.jsx';
 
 const CHECKED = { numeric: 'Answer checked by a solver', written: 'Graded on a rubric', ui: 'Checks run in your browser' };
-function Brief({ set, problem }) {
+function Brief({ set, problem, load }) {
   const { body } = problem;
   return (
       <div class="stack">
@@ -22,6 +23,7 @@ function Brief({ set, problem }) {
           <span>{CHECKED[problem.kind]}</span>
         </div>
         <Source set={set} problem={problem} />
+        <Revise set={set} problem={problem} load={load} />
         <Prose text={body.statement} />
         <Figure svg={body.figure} />
         <div>
@@ -156,6 +158,8 @@ export function ProblemPage({ params: [id, pid] }) {
   const { value, error, load } = useSet(id);
   const [tab, setTab] = useState('problem');
   const [ask, setAsk] = useState(remembered);
+  const [briefWidth, setBriefWidth] = useState(() => width('bench-brief', 480));
+  const [askWidth, setAskWidth] = useState(() => width('bench-ask', 340));
   const work = useRef({});
   const at = `/sets/${id}/problems/${pid}`;
   const analyze = useAction(async () => {
@@ -195,7 +199,7 @@ export function ProblemPage({ params: [id, pid] }) {
   const Work = problem.kind === 'ui' ? InterfaceWork : TextWork;
   const tabs = { problem: 'Problem', analysis: 'Analysis' };
   return (
-    <div class={`bench ${ask === 'open' ? 'asking' : ''} ${tab}`}>
+    <div class={`bench ${ask === 'open' ? 'asking' : ''} ${tab}`} style={{ '--brief': `${tab === 'analysis' ? Math.max(briefWidth, 560) : briefWidth}px`, '--ask': `${askWidth}px` }}>
       <section class="brief" aria-label="Problem">
         <div class="stack">
           <div class="row between wrap">
@@ -217,10 +221,12 @@ export function ProblemPage({ params: [id, pid] }) {
               )}
             </span>
           </div>
-          {tab === 'problem' ? <Brief set={set} problem={problem} /> : <Analysis problem={problem} at={at} analyze={analyze} reload={load} />}
+          {tab === 'problem' ? <Brief set={set} problem={problem} load={load} /> : <Analysis problem={problem} at={at} analyze={analyze} reload={load} />}
         </div>
       </section>
+      <Splitter name="problem" side="left" size={briefWidth} max={900} onSize={(w) => (setBriefWidth(w), remember('bench-brief', w))} />
       <Work problem={problem} at={at} work={work} analyze={analyze} Feedback={Feedback} />
+      {ask === 'open' && <Splitter name="chat" side="right" size={askWidth} onSize={(w) => (setAskWidth(w), remember('bench-ask', w))} />}
       {ask === 'open' && <Chat setId={id} problem={problem} at={at} work={work} reload={load} onClose={() => show('closed')} />}
     </div>
   );

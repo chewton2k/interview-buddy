@@ -380,3 +380,38 @@ test('a codebase problem runs main and tests, keeps an assistant transcript and 
   assert.equal((await ready(id)).problems[0].draft.open, 'shop/tally.py');
   assert.equal((await call('POST', `${at}/session`, { action: 'start', minutes: 60 })).status, 200);
 });
+
+test('screenshots reach the writer, a failed revision keeps the problem, and a problem can be deleted', async () => {
+  await call('PUT', '/api/settings', { provider: 'claude', model: 'sonnet' });
+  const png = fs.readFileSync(new URL('./stub/dot.png', import.meta.url)).toString('base64');
+  assert.equal((await call('POST', '/api/problems', { images: ['not a png'] })).status, 400);
+  replies([{ match: 'A candidate asked', reply: brief() }, { match: 'Write one', reply: code() }]);
+  clearCalls();
+  const { setId, id } = (await call('POST', '/api/problems', { images: [png] })).json;
+  const at = `/api/sets/${setId}/problems/${id}`;
+  let p = (await ready(setId)).problems.find((x) => x.id === id);
+  assert.equal(p.status, 'ready', p.error);
+  assert.ok(calls().length === 2 && calls().every((c) => c.prompt.includes(png) && c.prompt.includes('screenshots the candidate gave')));
+  assert.ok(!JSON.stringify((await call('GET', `/api/sets/${setId}`)).json).includes(png));
+
+  assert.equal((await call('POST', `${at}/revise`, {})).status, 400);
+  replies([{ match: 'Write one', exit: 'not logged in' }]);
+  clearCalls();
+  assert.equal((await call('POST', `${at}/revise`, { note: 'make it harder' })).status, 200);
+  p = (await ready(setId)).problems.find((x) => x.id === id);
+  assert.deepEqual([p.status, p.body.statement], ['ready', 'Double $x$.']);
+  assert.match(p.reviseError, /not logged in/);
+  assert.ok(calls()[0].prompt.includes('make it harder') && calls()[0].prompt.includes(png));
+
+  await call('PUT', `${at}/drawing`, { elements: [{ id: 'a' }] });
+  replies([{ match: 'Write one', reply: code({ statement: 'Double it twice.' }) }]);
+  await call('PUT', `${at}/draft`, { answer: 'old' });
+  assert.equal((await call('POST', `${at}/revise`, { note: 'reword it' })).status, 200);
+  p = (await ready(setId)).problems.find((x) => x.id === id);
+  assert.deepEqual([p.body.statement, p.draft, p.reviseError, (await call('GET', `${at}/drawing`)).json.elements], ['Double it twice.', {}, undefined, []]);
+
+  assert.equal((await call('DELETE', at)).status, 200);
+  assert.equal((await call('DELETE', at)).status, 404);
+  assert.ok(!(await call('GET', `/api/sets/${setId}`)).json.set.problems.some((x) => x.id === id));
+  assert.ok(!fs.existsSync(path.join(process.env.INTERVIEW_BUDDY_HOME, 'images', setId, `${id}.json`)));
+});

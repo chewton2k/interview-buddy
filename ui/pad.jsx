@@ -4,18 +4,24 @@ import { Chat } from './chat.jsx';
 import { Editor } from './editor.jsx';
 import { api, Icon, Line, Problem, Prose, useAction, useDebounced } from './lib.jsx';
 import { Feedback, Figure, show, Source, Values } from './parts.jsx';
+import { Revise } from './add.jsx';
 
 const LANGUAGES = { code: { python: 'Python', javascript: 'JavaScript', cpp: 'C++' }, sql: { sql: 'SQL' } };
 const FILES = { python: 'solution.py', javascript: 'solution.js', cpp: 'solution.cpp', sql: 'query.sql' };
 const INTRO = "I'm your interviewer. Read the instructions, ask me about anything unclear, and talk me through your approach before you write code.";
 
-export function Splitter({ name, side, width, onWidth }) {
-  const [min, max] = [220, 760];
-  const set = (w) => onWidth(Math.round(Math.min(max, Math.max(min, w))));
+/** Drags the pane on `side` of the handle: left or right for widths, top or bottom for heights. */
+export function Splitter({ name, side, size, onSize, min = 220, max = 760 }) {
+  const across = side === 'top' || side === 'bottom';
+  const sign = side === 'left' || side === 'top' ? 1 : -1;
+  const at = (e) => (across ? e.clientY : e.clientX);
+  const set = (w) => onSize(Math.round(Math.min(max, Math.max(min, w))));
   const drag = (e) => {
     e.preventDefault();
-    const from = e.clientX;
-    const move = (m) => set(width + (side === 'left' ? m.clientX - from : from - m.clientX));
+    // Capture keeps the drag going over iframes, which would otherwise swallow the pointer.
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const from = at(e);
+    const move = (m) => set(size + sign * (at(m) - from));
     const stop = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', stop);
@@ -24,12 +30,12 @@ export function Splitter({ name, side, width, onWidth }) {
     addEventListener('pointerup', stop);
   };
   const key = (e) => {
-    const step = { ArrowLeft: -24, ArrowRight: 24 }[e.key];
+    const step = (across ? { ArrowUp: -24, ArrowDown: 24 } : { ArrowLeft: -24, ArrowRight: 24 })[e.key];
     if (!step) return;
     e.preventDefault();
-    set(width + (side === 'left' ? step : -step));
+    set(size + sign * step);
   };
-  return <div class="splitter" role="separator" aria-orientation="vertical" aria-label={`Resize ${name}`} aria-valuenow={width} aria-valuemin={min} aria-valuemax={max} tabIndex={0} onPointerDown={drag} onKeyDown={key} />;
+  return <div class={`splitter ${across ? 'across' : ''}`} role="separator" aria-orientation={across ? 'horizontal' : 'vertical'} aria-label={`Resize ${name}`} aria-valuenow={size} aria-valuemin={min} aria-valuemax={max} tabIndex={0} onPointerDown={drag} onKeyDown={key} />;
 }
 
 const pad2 = (n) => String(Math.floor(n)).padStart(2, '0');
@@ -64,12 +70,13 @@ export function Clock({ session, act, busy, start = 45 }) {
   );
 }
 
-function Instructions({ set, problem }) {
+function Instructions({ set, problem, load }) {
   const { body } = problem;
   return (
     <div class="stack">
       <h1>{problem.title}</h1>
       <Source set={set} problem={problem} />
+      <Revise set={set} problem={problem} load={load} />
       <Prose text={body.statement} />
       {body.cases.slice(0, body.exampleCount).map((c, i) => (
         <div class="stack tight" key={i}>
@@ -226,6 +233,7 @@ export function Pad({ set, problem, at, load }) {
   const [right, setRight] = useState(problem.session?.endedAt ? 'review' : 'output');
   const [leftWidth, setLeftWidth] = useState(() => width('pad-left', 380));
   const [rightWidth, setRightWidth] = useState(() => width('pad-right', 400));
+  const [chatHeight, setChatHeight] = useState(() => width('pad-chat', Math.round(innerHeight * 0.4)));
   const [out, setOut] = useState(null);
   const [tested, setTested] = useState(null);
   const [review, setReview] = useState(null);
@@ -276,7 +284,7 @@ export function Pad({ set, problem, at, load }) {
   const passed = review && review.results.every((r) => r.status === 'pass');
 
   return (
-    <div class={`pad ${left}`} style={{ '--left': `${left === 'analysis' ? Math.max(leftWidth, 560) : leftWidth}px`, '--right': `${rightWidth}px` }}>
+    <div class={`pad ${left}`} style={{ '--left': `${left === 'analysis' ? Math.max(leftWidth, 560) : leftWidth}px`, '--right': `${rightWidth}px`, '--chat': `${chatHeight}px` }}>
       <div class="padbar">
         <a class="row small second back" href={`#/sets/${set.id}`}>
           <Icon name="back" />
@@ -291,9 +299,9 @@ export function Pad({ set, problem, at, load }) {
           <button class="case" aria-pressed={left === 'instructions'} onClick={() => setLeft('instructions')}>Instructions</button>
           <button class="case" aria-pressed={left === 'analysis'} onClick={() => setLeft('analysis')}>Analysis</button>
         </div>
-        {left === 'instructions' ? <Instructions set={set} problem={problem} /> : <Analysis problem={problem} at={at} analyze={analyze} reload={load} />}
+        {left === 'instructions' ? <Instructions set={set} problem={problem} load={load} /> : <Analysis problem={problem} at={at} analyze={analyze} reload={load} />}
       </section>
-      <Splitter name="instructions" side="left" width={leftWidth} onWidth={(w) => (setLeftWidth(w), remember('pad-left', w))} />
+      <Splitter name="instructions" side="left" size={leftWidth} onSize={(w) => (setLeftWidth(w), remember('pad-left', w))} />
       <section class="padedit" aria-label="Your code">
         <div class="padtabs">
           <span class="mono">{FILES[language]}</span>
@@ -320,7 +328,7 @@ export function Pad({ set, problem, at, load }) {
         </div>
         <Editor key={`${language} ${resets}`} language={language} value={now} onChange={(text) => change(language, { ...code, [language]: text })} onRun={() => !busy && run.run()} />
       </section>
-      <Splitter name="output" side="right" width={rightWidth} onWidth={(w) => (setRightWidth(w), remember('pad-right', w))} />
+      <Splitter name="output" side="right" size={rightWidth} onSize={(w) => (setRightWidth(w), remember('pad-right', w))} />
 
       <div class="padright">
         <section class="padpanel" aria-label="Output and tests">
@@ -373,6 +381,7 @@ export function Pad({ set, problem, at, load }) {
             )}
           </div>
         </section>
+        <Splitter name="interviewer" side="bottom" size={chatHeight} min={120} max={Math.round(innerHeight * 0.7)} onSize={(h) => (setChatHeight(h), remember('pad-chat', h))} />
         <Chat presence title="Interviewer" intro={INTRO} placeholder="Talk to your interviewer" setId={set.id} problem={problem} at={at} work={work} reload={load} />
       </div>
     </div>

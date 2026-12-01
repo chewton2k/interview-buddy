@@ -5,6 +5,7 @@ import { api, Icon, Problem, Prose, useAction, useDebounced } from './lib.jsx';
 import { diffLines, fold } from './diff.js';
 import { Clock, Console, OLDER, remember, Splitter, width } from './pad.jsx';
 import { Feedback, Source } from './parts.jsx';
+import { Revise } from './add.jsx';
 
 const INTRO = "I'm your interviewer. Look around the codebase, ask me about anything unclear, and use the AI assistant whenever it helps. Talk me through what you find.";
 const HELPER = {
@@ -117,7 +118,6 @@ export function Project({ set, problem, at, load }) {
   const [files, setFiles] = useState(() => draft.files ?? body.files);
   const [open, setOpen] = useState(() => [draft.open, 'README.md', 'main.py'].find((p) => p && p in (draft.files ?? body.files)) ?? Object.keys(body.files)[0]);
   const [resets, setResets] = useState(0);
-  const [left, setLeft] = useState(draft.files ? 'files' : 'instructions');
   const [right, setRight] = useState(problem.session?.endedAt ? 'review' : 'terminal');
   const [talk, setTalk] = useState('chat');
   const [selection, setSelection] = useState(null);
@@ -128,8 +128,10 @@ export function Project({ set, problem, at, load }) {
       return 'edit';
     }
   });
-  const [leftWidth, setLeftWidth] = useState(() => width('pad-left', 320));
-  const [rightWidth, setRightWidth] = useState(() => width('pad-right', 420));
+  const [leftWidth, setLeftWidth] = useState(() => width('project-left', 240));
+  const [rightWidth, setRightWidth] = useState(() => width('project-right', 460));
+  const [chatHeight, setChatHeight] = useState(() => width('project-chat', Math.round(innerHeight * 0.3)));
+  const [bottomHeight, setBottomHeight] = useState(() => width('project-bottom', Math.round(innerHeight * 0.25)));
   const [out, setOut] = useState(null);
   const [review, setReview] = useState(null);
   const [feedback, setFeedback] = useState(problem.feedback);
@@ -197,7 +199,6 @@ export function Project({ set, problem, at, load }) {
     change(p in files ? files : { ...files, [p]: '' }, p);
     setResets(resets + 1);
     setSelection(null);
-    setLeft('files');
   };
   const reset = () => {
     const added = !(open in body.files);
@@ -228,7 +229,7 @@ export function Project({ set, problem, at, load }) {
     </div>
   );
   return (
-    <div class="pad project" style={{ '--left': `${leftWidth}px`, '--right': `${rightWidth}px` }}>
+    <div class="pad project" style={{ '--left': `${leftWidth}px`, '--right': `${rightWidth}px`, '--chat': `${chatHeight}px`, '--bottom': `${bottomHeight}px` }}>
       <div class="padbar">
         <a class="row small second back" href={`#/sets/${set.id}`}>
           <Icon name="back" />
@@ -238,31 +239,16 @@ export function Project({ set, problem, at, load }) {
         <button class="btn stop" disabled={busy} onClick={() => finish.run()}>{ended ? 'Review again' : 'Finish interview'}</button>
       </div>
 
-      <section class="padside" aria-label="Instructions and files">
+      <section class="padside" aria-label="Explorer">
         <div class="row between">
-          <div class="cases" role="group" aria-label="Show">
-            <button class="case" aria-pressed={left === 'instructions'} onClick={() => setLeft('instructions')}>Instructions</button>
-            <button class="case" aria-pressed={left === 'files'} onClick={() => setLeft('files')}>Files</button>
-          </div>
-          {left === 'files' && (
-            <button class="btn bare" aria-label="New file" title="New file" onClick={create}>
-              <Icon name="plus" />
-            </button>
-          )}
+          <h2 class="small second">Explorer</h2>
+          <button class="btn bare" aria-label="New file" title="New file" onClick={create}>
+            <Icon name="plus" />
+          </button>
         </div>
-        {left === 'instructions' ? (
-          <div class="stack">
-            <h1>{problem.title}</h1>
-            <Source set={set} problem={problem} />
-            <Statement statement={body.statement} shown={ended ? Infinity : problem.reveal?.shown ?? 1} onNext={() => next.run()} busy={next.busy} />
-            <Problem>{next.error}</Problem>
-            <p class="small second">Python 3 with the standard library. Run main runs main.py, Run tests runs everything in tests/. Hidden tests run when you finish.</p>
-          </div>
-        ) : (
-          <Tree files={files} open={open} onOpen={pick} changed={changed} />
-        )}
+        <Tree files={files} open={open} onOpen={pick} changed={changed} />
       </section>
-      <Splitter name="files" side="left" width={leftWidth} onWidth={(w) => (setLeftWidth(w), remember('pad-left', w))} />
+      <Splitter name="explorer" side="left" size={leftWidth} onSize={(w) => (setLeftWidth(w), remember('project-left', w))} />
       <section class="padedit" aria-label="Code">
         <div class="padtabs">
           <span class="mono" title={open}>
@@ -279,73 +265,20 @@ export function Project({ set, problem, at, load }) {
         </div>
         <Editor key={`${open} ${resets}`} language={modeOf(open)} value={files[open] ?? ''} onChange={(text) => change({ ...files, [open]: text })} onRun={() => !busy && exec.run('main')} onSelect={(s) => setSelection(s && { ...s, path: open })} />
       </section>
-      <Splitter name="terminal" side="right" width={rightWidth} onWidth={(w) => (setRightWidth(w), remember('pad-right', w))} />
+      <Splitter name="instructions" side="right" size={rightWidth} onSize={(w) => (setRightWidth(w), remember('project-right', w))} />
 
       <div class="padright">
-        <section class="padpanel" aria-label="Terminal and review">
-          <div class="row between wrap">
-            <div class="cases" role="group" aria-label="Show">
-              <button class="case" aria-pressed={right === 'terminal'} onClick={() => setRight('terminal')}>Terminal</button>
-              <button class="case" aria-pressed={right === 'review'} onClick={() => setRight('review')}>Review</button>
-            </div>
-          </div>
-          <div class="stack" aria-live="polite">
-            <Problem>{exec.error || clock.error || finish.error || decide.error}</Problem>
-            {right === 'terminal' && (
-              <>
-                {out && !exec.busy && <p class="mono small muted">$ {COMMAND[out.mode]}</p>}
-                {out?.mode === 'tests' && !exec.busy && <h3 class={out.tests.length && out.passed === out.tests.length ? 'good' : 'bad'}>{count(out)}</h3>}
-                {/* unittest reports on stderr, so a test run reads as one plain stream like a terminal. */}
-                <Console out={out?.mode === 'tests' ? { ...out, stdout: out.stdout + out.stderr, stderr: '' } : out} older={out && !fresh(out)} busy={exec.busy} note="Run main or Run tests and the output shows here" />
-              </>
-            )}
-            {right === 'review' && (
-              <>
-                {!review && !ended && !finish.busy && <p class="second">Finish the interview to run your code against the original and hidden tests and get feedback on all five areas. Hints and the solution open here then.</p>}
-                {finish.busy && <p class="row second"><Icon name="load" /> {review ? 'Writing your feedback' : 'Running every test'}</p>}
-                {review && (
-                  <>
-                    <h3 class={review.solved ? 'good' : 'bad'}>{count(review)}</h3>
-                    {!fresh(review) && <p class="small second">{OLDER}</p>}
-                    <Tests tests={review.tests} />
-                    {review.stderr && !review.tests.length && <pre class="out bad">{review.stderr}</pre>}
-                  </>
-                )}
-                <Feedback feedback={feedback} />
-                {(ended || review) && (
-                  <details>
-                    <summary>Your changes</summary>
-                    <div class="stack tight">
-                      {Object.keys(files).filter(changed).length ? Object.keys(files).filter(changed).map((p) => <FileDiff key={p} path={p} before={p in body.files ? body.files[p] : null} after={files[p]} />) : <p class="second">You did not change any files.</p>}
-                    </div>
-                  </details>
-                )}
-                {(ended || review) && (
-                  <div>
-                    {body.hints.map((h, i) => (
-                      <details key={i}>
-                        <summary>Hint {i + 1}</summary>
-                        <Prose class="second" text={h} />
-                      </details>
-                    ))}
-                    <details>
-                      <summary>Solution</summary>
-                      <div class="stack">
-                        <Prose text={body.solutionText} />
-                        {Object.entries(body.solutionFiles).map(([p, text]) => (
-                          <div class="stack tight" key={p}>
-                            <h3 class="mono">{p}</h3>
-                            <Editor readOnly language={modeOf(p)} value={text} onChange={() => {}} onRun={() => {}} />
-                          </div>
-                        ))}
-                      </div>
-                    </details>
-                  </div>
-                )}
-              </>
-            )}
+        <section class="padside" aria-label="Instructions">
+          <div class="stack">
+            <h1>{problem.title}</h1>
+            <Source set={set} problem={problem} />
+            <Revise set={set} problem={problem} load={load} />
+            <Statement statement={body.statement} shown={ended ? Infinity : problem.reveal?.shown ?? 1} onNext={() => next.run()} busy={next.busy} />
+            <Problem>{next.error}</Problem>
+            <p class="small second">Python 3 with the standard library. Run main runs main.py, Run tests runs everything in tests/. Hidden tests run when you finish.</p>
           </div>
         </section>
+        <Splitter name="chat" side="bottom" size={chatHeight} min={120} max={Math.round(innerHeight / 2)} onSize={(h) => (setChatHeight(h), remember('project-chat', h))} />
         <Chat key={talk} presence={talk === 'chat'} head={talk === 'chat' ? head : <>{head}{modes}</>} channel={talk} fields={{ mode, selection: selection ?? undefined }} note={selection && (
           <p class="selnote small">
             <span><span class="mono">{selection.path} lines {selection.from}-{selection.to}</span> is selected and goes with your message</span>
@@ -353,6 +286,71 @@ export function Project({ set, problem, at, load }) {
           </p>
         )} extra={(m) => m.edits?.map((e) => <Edit key={e.id} edit={e} files={files} onPick={decide.run} busy={decide.busy} />)} title={talk === 'chat' ? 'Interviewer' : 'AI assistant'} intro={talk === 'chat' ? INTRO : HELPER[mode]} placeholder={talk === 'chat' ? 'Talk to your interviewer' : mode === 'edit' ? 'Ask the assistant to change code' : 'Ask the AI assistant'} setId={set.id} problem={problem} at={at} work={work} reload={load} />
       </div>
+      <Splitter name="terminal" side="bottom" size={bottomHeight} min={120} max={Math.round(innerHeight / 2)} onSize={(h) => (setBottomHeight(h), remember('project-bottom', h))} />
+      <section class="padpanel" aria-label="Terminal and review">
+        <div class="row between wrap">
+          <div class="cases" role="group" aria-label="Show">
+            <button class="case" aria-pressed={right === 'terminal'} onClick={() => setRight('terminal')}>Terminal</button>
+            <button class="case" aria-pressed={right === 'review'} onClick={() => setRight('review')}>Review</button>
+          </div>
+        </div>
+        <div class="stack" aria-live="polite">
+          <Problem>{exec.error || clock.error || finish.error || decide.error}</Problem>
+          {right === 'terminal' && (
+            <>
+              {out && !exec.busy && <p class="mono small muted">$ {COMMAND[out.mode]}</p>}
+              {out?.mode === 'tests' && !exec.busy && <h3 class={out.tests.length && out.passed === out.tests.length ? 'good' : 'bad'}>{count(out)}</h3>}
+              {/* unittest reports on stderr, so a test run reads as one plain stream like a terminal. */}
+              <Console out={out?.mode === 'tests' ? { ...out, stdout: out.stdout + out.stderr, stderr: '' } : out} older={out && !fresh(out)} busy={exec.busy} note="Run main or Run tests and the output shows here" />
+            </>
+          )}
+          {right === 'review' && (
+            <>
+              {!review && !ended && !finish.busy && <p class="second">Finish the interview to run your code against the original and hidden tests and get feedback on all five areas. Hints and the solution open here then.</p>}
+              {finish.busy && <p class="row second"><Icon name="load" /> {review ? 'Writing your feedback' : 'Running every test'}</p>}
+              {review && (
+                <>
+                  <h3 class={review.solved ? 'good' : 'bad'}>{count(review)}</h3>
+                  {!fresh(review) && <p class="small second">{OLDER}</p>}
+                  <Tests tests={review.tests} />
+                  {review.stderr && !review.tests.length && <pre class="out bad">{review.stderr}</pre>}
+                </>
+              )}
+              <Feedback feedback={feedback} />
+              {(ended || review) && (
+                <details>
+                  <summary>Your changes</summary>
+                  <div class="stack tight">
+                    {Object.keys(files).filter(changed).length ? Object.keys(files).filter(changed).map((p) => <FileDiff key={p} path={p} before={p in body.files ? body.files[p] : null} after={files[p]} />) : <p class="second">You did not change any files.</p>}
+                  </div>
+                </details>
+              )}
+              {(ended || review) && (
+                <div>
+                  {body.hints.map((h, i) => (
+                    <details key={i}>
+                      <summary>Hint {i + 1}</summary>
+                      <Prose class="second" text={h} />
+                    </details>
+                  ))}
+                  <details>
+                    <summary>Solution</summary>
+                    <div class="stack">
+                      <Prose text={body.solutionText} />
+                      {Object.entries(body.solutionFiles).map(([p, text]) => (
+                        <div class="stack tight" key={p}>
+                          <h3 class="mono">{p}</h3>
+                          <Editor readOnly language={modeOf(p)} value={text} onChange={() => {}} onRun={() => {}} />
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

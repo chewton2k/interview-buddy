@@ -4,7 +4,7 @@ import { badSignature, close, fits, same, starter } from './harness.js';
 import { fetchPage } from './link.js';
 import { ask, ProviderError } from './providers.js';
 import { checkFiles, runCode, runProject, tools } from './sandbox.js';
-import { createSetFile, ensureSet, Invalid, listSets, readSet, chosen, updateProblem, updateSet } from './store.js';
+import { addImages, checkImages, createSetFile, ensureSet, Invalid, listSets, readImages, readSet, chosen, saveDrawing, updateProblem, updateSet } from './store.js';
 
 export const GROUPS = {
   Engineering: ['Coding', 'AI-native coding', 'System design', 'Frontend', 'SQL and data', 'Machine learning', 'Circuit design', 'Mechanical'],
@@ -70,8 +70,9 @@ export function checkIntake(b) {
 const briefSchema = (subjects) => obj({ title: str, subject: oneOf(...subjects), kind: oneOf(...KINDS), difficulty: oneOf('Easy', 'Medium', 'Hard'), topic: str });
 const briefPrompt = (intake, p) => `A candidate asked for one practice problem. Plan it.
 ${KIND_GUIDE} Follow the kind they ask for. Otherwise use the one an interviewer in that subject would use.
-topic is two or three sentences telling the author exactly what to write. title is at most 8 words in sentence case.
+topic is two or three sentences telling the author exactly what to write. title is at most 8 words in sentence case.${p.images ? `\n${SHOTS}` : ''}
 ${data({ request: p.request, guidance: p.guidance, level: intake.level, ...(intake.personal ? {} : { company: intake.company, role: intake.role }), source: p.source })}`;
+const SHOTS = 'The attached images are screenshots the candidate gave, such as the example problem to match. Read them as source material.';
 
 const covers = ({ subjects, count }) => subjects.length <= count;
 const planPrompt = (intake, existing) => `Plan a practice set of exactly ${intake.count} problems for the interview described below.
@@ -104,12 +105,13 @@ starter_html is a small valid starting file. reference_html is a complete soluti
   sql: `kind: sql. The candidate writes one SQLite SELECT statement. setup_sql holds the CREATE TABLE statements. datasets holds 5 to 8 strings of INSERT statements for those tables, starting with a small readable one, then empty tables (an empty string), ties, NULLs, duplicates and larger ones up to 60 rows. Describe every table and column, the exact output columns in order, and the order of rows in the statement. ordered is true only when the statement fixes the row order completely. reference_sql and second_sql are two queries written in different ways, each a single SELECT or WITH statement that must return the same rows on every dataset. Printable ASCII only.`,
 };
 const figure = `figure_svg: an inline SVG drawing when one genuinely helps, such as a circuit, free-body diagram or apparatus, otherwise an empty string. Include xmlns, a viewBox about 400 wide, black strokes on white, text of at least 14px, no scripts, no external references.`;
-const problemPrompt = (kind, intake, brief, problem) => `Write one original interview problem.
+const problemPrompt = (kind, intake, brief, problem, images) => `Write one original interview problem.
 ${rules[kind]}
 ${kind === 'numeric' || kind === 'written' ? figure : ''}
 statement is Markdown with $...$ or $$...$$ for math. It must be complete and unambiguous on its own. Do not reveal the method. Do not use headings. Never write a dollar sign for money, write USD.
 hints: exactly 3, from gentle to nearly the method. rubric: 3 to 5 short points an interviewer would check in the reasoning or code, each one sentence. solution_text explains the full solution in Markdown.
-${brief.request ? 'Write the problem the request asks for. When there is source material, build on its idea and change the setting, the numbers and the wording, so the result is original and complete without the source.' : 'Write an original problem shaped by this company and role, not a copy of a published one.'}
+${brief.change ? 'The candidate asked to change the current version of this problem, given in "current". Write it again so it does what "change" asks, and keep what "change" does not mention.' : brief.request ? 'Write the problem the request asks for. When there is source material, build on its idea and change the setting, the numbers and the wording, so the result is original and complete without the source.' : 'Write an original problem shaped by this company and role, not a copy of a published one.'}
+${images ? SHOTS : ''}
 ${data({ ...(intake.personal ? {} : { company: intake.company, role: intake.role, rounds: intake.rounds }), level: intake.level, brief })}
 ${problem ? `Your previous attempt was rejected by the checks: ${problem}\nWrite the whole problem again with that fixed.` : ''}`;
 
@@ -260,12 +262,12 @@ async function verify(kind, d) {
 }
 
 /** Asks until the local checks pass. Only rejected content is retried, never account or network errors. */
-export async function writeProblem({ intake, brief, choice, signal, onStep = () => {} }) {
+export async function writeProblem({ intake, brief, choice, signal, images = [], onStep = () => {} }) {
   let reason = '';
   for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
     await onStep(attempt === 1 ? 'Writing' : 'Fixing');
     try {
-      const draft = await ask({ ...choice, prompt: problemPrompt(brief.kind, intake, brief, reason), schema: problemSchema[brief.kind], signal });
+      const draft = await ask({ ...choice, prompt: problemPrompt(brief.kind, intake, brief, reason, images.length), schema: problemSchema[brief.kind], images, signal });
       await onStep('Checking');
       return await verify(brief.kind, draft);
     } catch (e) {
@@ -288,6 +290,8 @@ async function plan(intake, existing, choice, signal) {
   }
 }
 
+/** A revision that fails gives the problem back as it was, so a working problem is never lost. */
+const halt = (p, message) => Object.assign(p, p.revise ? { status: 'ready', step: null, revise: undefined, reviseError: message } : { status: 'failed', step: null, error: message });
 const blank = (b) => ({ id: randomUUID(), ...b, status: 'queued', step: null, error: null, body: null, progress: 'open', draft: {}, feedback: null });
 
 const FULL = 100;
@@ -306,15 +310,15 @@ async function turn(fn) {
   }
 }
 
-async function planOne(intake, p, choice, signal, put) {
+async function planOne(intake, p, choice, signal, put, images) {
   const patch = {};
-  if (p.links.length && !p.source) {
+  if (p.links?.length && !p.source) {
     await put({ status: 'writing', step: 'Reading the link' });
     patch.source = (await Promise.all(p.links.map((l) => fetchPage(l, { signal })))).join('\n\n');
   }
   await put({ status: 'writing', step: 'Planning', ...patch });
   const subjects = p.subject ? [p.subject] : [...new Set([...SUBJECTS, ...intake.subjects])];
-  const { title, subject, kind, difficulty, topic } = await ask({ ...choice, prompt: briefPrompt(intake, { ...p, ...patch }), schema: briefSchema(subjects), signal });
+  const { title, subject, kind, difficulty, topic } = await ask({ ...choice, prompt: briefPrompt(intake, { ...p, ...patch, images: images.length }), schema: briefSchema(subjects), images, signal });
   Object.assign(patch, { title, subject, kind, difficulty, topic });
   await put(patch);
   return patch;
@@ -327,17 +331,21 @@ async function generate(setId, pid, job) {
   if (brief?.status !== 'queued') return;
   const put = (patch) => updateProblem(setId, pid, (p) => void Object.assign(p, patch));
   try {
-    const choice = await chosen();
-    if (brief.request && !brief.kind) Object.assign(brief, await planOne(set.intake, brief, choice, job.signal, put));
-    const { title, subject, kind, difficulty, topic, request, guidance, source } = brief;
-    const body = await writeProblem({ intake: set.intake, brief: { title, subject, kind, difficulty, topic, request, guidance, source }, choice, signal: job.signal, onStep: (step) => put({ status: 'writing', step }) });
-    await put({ status: 'ready', step: null, error: null, body });
+    const [choice, images] = await Promise.all([chosen(), readImages(setId, pid)]);
+    if (!brief.kind) Object.assign(brief, await planOne(set.intake, brief, choice, job.signal, put, images));
+    const { title, subject, kind, difficulty, topic, request, guidance, source, revise } = brief;
+    const change = revise && { change: revise.note, current: { title, statement: brief.body.statement, solution: brief.body.solutionText } };
+    const body = await writeProblem({ intake: set.intake, brief: { title, subject, kind, difficulty, topic, request, guidance, source, ...change }, choice, images, signal: job.signal, onStep: (step) => put({ status: 'writing', step }) });
+    // Work done on the old version no longer fits the new one.
+    const fresh = revise && { progress: 'open', draft: {}, feedback: null, tests: undefined, chat: undefined, assistant: undefined, visual: undefined, reveal: undefined, session: undefined, triedAt: undefined, revise: undefined, reviseError: undefined };
+    await put({ status: 'ready', step: null, error: null, body, ...fresh });
+    if (revise) await saveDrawing(setId, pid, []);
   } catch (e) {
     if (job.signal.aborted) return;
-    await put({ status: 'failed', step: null, error: e.message });
+    await updateProblem(setId, pid, (p) => void halt(p, e.message));
     if (STOPS.includes(e.kind)) {
       await updateSet(setId, (s) => {
-        for (const p of s.problems) if (p.status === 'queued') Object.assign(p, { status: 'failed', error: e.message });
+        for (const p of s.problems) if (p.status === 'queued') halt(p, e.message);
       });
     }
   }
@@ -404,18 +412,31 @@ export async function addMore(setId, body) {
   planAndRun(setId, more);
 }
 
-export const checkRequest = (b) => ({ request: text(b?.request, 'Link or idea', 6000, true), subject: b.subject ? text(b.subject, 'Subject', 40, true) : '' });
+export const checkRequest = (b) => ({ request: text(b?.request, 'Link or idea', 20000, !b?.images?.length), subject: b.subject ? text(b.subject, 'Subject', 40, true) : '', images: checkImages(b.images) });
 
 /** Adds one problem made from a link or an idea. Only `links` are opened, never links found elsewhere. */
-export async function addProblem(setId, { request, subject, links, guidance = '' }) {
+export async function addProblem(setId, { request, subject, links, guidance = '', images = [] }) {
   const p = blank({ title: 'New problem', subject, kind: '', difficulty: '', topic: '', quote: '', request, guidance, links });
   await updateSet(setId, (s) => {
     if (s.status !== 'ready') throw new Invalid('Wait until this set is planned');
     if (s.problems.length >= FULL) throw new Invalid('This set is full. Start another one.');
     s.problems.push(p);
   });
+  if (images.length) await addImages(setId, p.id, images);
   tracked(setId, (job) => runQueued(setId, [p.id], job));
   return p.id;
+}
+
+/** Writes a ready problem again from what the candidate says is wrong, plus any new screenshots. Kind stays the same. */
+export async function reviseProblem(setId, pid, body) {
+  const note = text(body?.note, 'What to change', 6000, true);
+  const images = checkImages(body.images);
+  await updateProblem(setId, pid, (p) => {
+    if (p.status !== 'ready') throw new Invalid('Wait until this problem is ready');
+    Object.assign(p, { status: 'queued', step: null, revise: { note }, reviseError: undefined });
+  });
+  if (images.length) await addImages(setId, pid, images);
+  tracked(setId, (job) => runQueued(setId, [pid], job));
 }
 
 const PERSONAL = '00000000-0000-4000-8000-000000000000';
@@ -449,7 +470,7 @@ export async function recoverInterrupted() {
     await updateSet(id, (s) => {
       if (s.status === 'planning') Object.assign(s, { status: 'failed', error: message });
       if (s.adding) s.adding.error ??= message;
-      for (const p of s.problems) if (p.status === 'queued' || p.status === 'writing') Object.assign(p, { status: 'failed', step: null, error: message });
+      for (const p of s.problems) if (p.status === 'queued' || p.status === 'writing') halt(p, message);
       for (const p of s.problems) {
         if (p.chatBusy) Object.assign(p, { chatBusy: false, chatError: message });
         if (p.assistantBusy) Object.assign(p, { assistantBusy: false, assistantError: message });

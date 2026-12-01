@@ -56,10 +56,20 @@ export async function createSetFile(intake) {
   await writeJson(setFile(set.id), set);
   return set;
 }
-const drawingFile = (id, pid) => {
+const sideFile = (dir) => (id, pid) => {
   if (!ID.test(id) || !ID.test(pid)) throw new NotFound();
-  return path.join(home(), 'drawings', id, `${pid}.json`);
+  return path.join(home(), dir, id, `${pid}.json`);
 };
+const drawingFile = sideFile('drawings');
+// Screenshots live beside the set, so the set file stays small on every save and poll.
+const imagesFile = sideFile('images');
+export const readImages = (id, pid) => readJson(imagesFile(id, pid)).then((v) => v.images, (e) => (e instanceof NotFound ? [] : Promise.reject(e)));
+export const addImages = (id, pid, images) =>
+  locked(id, async () => {
+    const { problems } = await readSet(id);
+    if (!problems.some((p) => p.id === pid)) throw new NotFound();
+    await writeJson(imagesFile(id, pid), { images: [...(await readImages(id, pid)), ...images].slice(-8) });
+  });
 export const readDrawing = async (id, pid) => {
   const file = drawingFile(id, pid);
   await readSet(id);
@@ -77,8 +87,13 @@ export const saveDrawing = async (id, pid, elements) => {
 export function checkDrawing(d) {
   if (d === undefined) return undefined;
   if (typeof d?.png !== 'string' || typeof d.outline !== 'string' || d.outline.length > 10000) throw new Invalid('The drawing could not be read');
-  if (d.png.length > 4 << 20 || !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(d.png)) throw new Invalid('The drawing must be a PNG under 3 MB');
+  if (d.png.length > 4 << 20 || !PNG.test(d.png)) throw new Invalid('The drawing must be a PNG under 3 MB');
   return { png: d.png, outline: d.outline };
+}
+const PNG = /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/;
+export function checkImages(list = []) {
+  if (!Array.isArray(list) || list.length > 4 || !list.every((s) => typeof s === 'string' && s.length <= 3 << 20 && PNG.test(s))) throw new Invalid('Add up to 4 screenshots, each a PNG under 2 MB');
+  return list;
 }
 
 export const ensureSet = (id, make) =>
@@ -95,7 +110,18 @@ export const ensureSet = (id, make) =>
 export const deleteSet = (id) =>
   locked(id, async () => {
     await fs.rm(setFile(id)).catch((e) => Promise.reject(e.code === 'ENOENT' ? new NotFound() : e));
-    await fs.rm(path.join(home(), 'drawings', id), { recursive: true, force: true });
+    for (const dir of ['drawings', 'images']) await fs.rm(path.join(home(), dir, id), { recursive: true, force: true });
+  });
+export const deleteProblem = (id, pid) =>
+  locked(id, async () => {
+    const set = await readSet(id);
+    const problem = set.problems.find((p) => p.id === pid);
+    if (!problem) throw new NotFound();
+    // One set shares one abort signal, so a problem being written cannot be stopped alone.
+    if (['queued', 'writing'].includes(problem.status)) throw new Invalid('Wait until this problem is written');
+    set.problems = set.problems.filter((p) => p !== problem);
+    await writeJson(setFile(id), set);
+    for (const file of [drawingFile(id, pid), imagesFile(id, pid)]) await fs.rm(file, { force: true });
   });
 export async function listSets() {
   const names = await fs.readdir(path.join(home(), 'sets')).catch(() => []);

@@ -4,13 +4,13 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkNumber } from './answers.js';
-import { addMore, addProblem, checkRequest, createSet, grade, GROUPS, LEVELS, partCount, personalSet, PROJECT_LIMIT, retryProblem, retrySet, stopSet } from './generate.js';
+import { addMore, addProblem, checkRequest, createSet, grade, GROUPS, LEVELS, partCount, personalSet, PROJECT_LIMIT, retryProblem, reviseProblem, retrySet, stopSet } from './generate.js';
 import { fits, same, starter } from './harness.js';
 import { findLinks } from './link.js';
 import { ping, ProviderError, providerStatus } from './providers.js';
 import { buildReport, progressStats, readReport } from './progress.js';
 import { checkFiles, LANGUAGES, runCode, runProgram, runProject, selfTest, tools } from './sandbox.js';
-import { checkDrawing, checkSettings, deleteSet, Invalid, listSets, NotFound, readDrawing, readSet, readSettings, saveDrawing, saveSettings, updateProblem } from './store.js';
+import { checkDrawing, checkSettings, deleteProblem, deleteSet, Invalid, listSets, NotFound, readDrawing, readSet, readSettings, saveDrawing, saveSettings, updateProblem } from './store.js';
 import { analyze, chat, repair, visualOf } from './tutor.js';
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
@@ -43,8 +43,8 @@ async function framePage({ html, data }, theme) {
   );
 }
 const add = async (setId, body) => {
-  const { request, subject } = checkRequest(body);
-  return { setId, id: await addProblem(setId, { request, subject, links: findLinks(request) }) };
+  const { request, subject, images } = checkRequest(body);
+  return { setId, id: await addProblem(setId, { request, subject, images, links: findLinks(request) }) };
 };
 
 async function readBody(req) {
@@ -207,6 +207,8 @@ const routes = [
     await deleteSet(id);
     return {};
   }],
+  ['DELETE', /^\/api\/sets\/([^/]+)\/problems\/([^/]+)$/, async ([id, pid]) => (await deleteProblem(id, pid), {})],
+  ['POST', /^\/api\/sets\/([^/]+)\/problems\/([^/]+)\/revise$/, async ([id, pid], body) => (await reviseProblem(id, pid, body), {})],
   ['POST', /^\/api\/sets\/([^/]+)\/retry$/, async ([id]) => (await retrySet(id), {})],
   ['POST', /^\/api\/sets\/([^/]+)\/problems\/([^/]+)\/retry$/, async ([id, pid]) => (await retryProblem(id, pid), {})],
   ['PUT', /^\/api\/sets\/([^/]+)\/problems\/([^/]+)\/draft$/, async ([id, pid], body) => {

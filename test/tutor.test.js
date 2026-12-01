@@ -151,7 +151,7 @@ test('a link that cannot be opened fails with advice and can be retried', async 
   replies([{ match: 'A candidate asked', reply: brief({ subject: 'Quant', kind: 'written' }) }, { match: 'Write one', reply: written() }]);
   await call('POST', `/sets/${set}/problems/${pid}/retry`, {});
   assert.equal((await settled(set)).problems.find((x) => x.id === pid).status, 'ready');
-  for (const bad of [{}, { request: '' }, { request: 'x'.repeat(6001) }, { request: 'a', subject: 5 }]) assert.throws(() => checkRequest(bad));
+  for (const bad of [{}, { request: '' }, { request: 'x'.repeat(20001) }, { request: 'a', subject: 5 }, { images: ['nope'] }]) assert.throws(() => checkRequest(bad));
 });
 
 test('analysis of Python uses the recorded run of the smallest failing test', async () => {
