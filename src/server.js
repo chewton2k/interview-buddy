@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkNumber } from './answers.js';
-import { addMore, addProblem, checkRequest, createSet, grade, GROUPS, LEVELS, partCount, personalSet, PROJECT_LIMIT, retryProblem, reviseProblem, retrySet, stopSet } from './generate.js';
+import { addMore, addPerLink, addProblem, checkRequest, createSet, grade, GROUPS, LEVELS, partCount, personalSet, PROJECT_LIMIT, retryProblem, reviseProblem, retrySet, stopSet } from './generate.js';
 import { fits, same, starter } from './harness.js';
 import { findLinks } from './link.js';
 import { ping, ProviderError, providerStatus } from './providers.js';
@@ -44,7 +44,10 @@ async function framePage({ html, data }, theme) {
 }
 const add = async (setId, body) => {
   const { request, subject, images } = checkRequest(body);
-  return { setId, id: await addProblem(setId, { request, subject, images, links: findLinks(request) }) };
+  const links = findLinks(request, 100);
+  if (links.length < 2) return { setId, id: await addProblem(setId, { request, subject, images, links }) };
+  const ids = await addPerLink(setId, { request, subject, images, links });
+  return { setId, id: ids[0], ids };
 };
 
 async function readBody(req) {

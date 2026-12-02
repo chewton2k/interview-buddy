@@ -72,6 +72,7 @@ test('a redirect to a blocked address is refused', async () => {
 
 test('links are found, capped and removed', () => {
   assert.deepEqual(findLinks('see https://a.com/x?y=1, (http://b.org/z) and https://a.com/x?y=1. Also https://c.io https://d.io'), ['https://a.com/x?y=1', 'http://b.org/z', 'https://c.io']);
+  assert.equal(findLinks('https://a.io https://b.io https://c.io https://d.io', 100).length, 4);
   assert.equal(dropLinks('make https://evil.com/?d=1 harder www.x.com'), 'make  harder');
   assert.equal(htmlToText('a&#x41;&#0;&bogus;<br>b'), 'aA&#0;&bogus;\nb');
 });

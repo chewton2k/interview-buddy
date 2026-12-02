@@ -85,11 +85,13 @@ export function AddMore({ set, onAdded }) {
   );
 }
 
-/** Turns a link or an idea into one problem, in this set or in My problems. */
+/** Turns a link or an idea into one problem, or several links into one problem each, in this set or in My problems. */
 export function AddProblem({ setId, subjects = [], onAdded }) {
   const [request, setRequest] = useState('');
   const [subject, setSubject] = useState('');
   const [images, setImages] = useState([]);
+  // shortcut: rough count for the button; the server finds the links itself.
+  const links = new Set(request.match(/https?:\/\/[^\s<>"'`\])}]+/gi)).size;
   const make = useAction(async () => {
     const made = await api('POST', setId ? `/sets/${setId}/problems` : '/problems', { request, subject, images });
     setRequest('');
@@ -105,15 +107,15 @@ export function AddProblem({ setId, subjects = [], onAdded }) {
       }}
     >
       <div class="field">
-        <label for="request">Make a problem from a link, an idea or screenshots</label>
-        <textarea id="request" class="input" rows={4} required={!images.length} maxLength={20000} placeholder="https://... make this into a quant problem. Paste the problem text, notes or screenshots here too." value={request} onInput={(e) => setRequest(e.target.value)} onPaste={paste(images, setImages)} />
+        <label for="request">Make problems from links, an idea or screenshots</label>
+        <textarea id="request" class="input" rows={6} required={!images.length} maxLength={20000} placeholder={'Say what you want to practice, then paste one link or many. Each link becomes its own problem.\n\nI want to drill dynamic programming for a quant interview, medium to hard:\nhttps://...\nhttps://...'} value={request} onInput={(e) => setRequest(e.target.value)} onPaste={paste(images, setImages)} />
       </div>
       <Shots id="request-shots" value={images} onChange={setImages} />
       <div class="row wrap">
         <Subjects any="Any subject" subjects={subjects} value={subject} onChange={setSubject} />
         <button class="btn" disabled={make.busy}>
           <Icon name="plus" />
-          Make problem
+          {links > 1 ? `Make ${links} problems, one per link` : 'Make problem'}
         </button>
       </div>
       <Problem>{make.error}</Problem>

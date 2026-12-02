@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { findQuote } from './answers.js';
 import { badSignature, close, fits, same, starter } from './harness.js';
-import { fetchPage } from './link.js';
+import { dropLinks, fetchPage } from './link.js';
 import { ask, ProviderError } from './providers.js';
 import { checkFiles, runCode, runProject, tools } from './sandbox.js';
 import { addImages, checkImages, createSetFile, ensureSet, Invalid, listSets, readImages, readSet, chosen, saveDrawing, updateProblem, updateSet } from './store.js';
@@ -414,18 +414,23 @@ export async function addMore(setId, body) {
 
 export const checkRequest = (b) => ({ request: text(b?.request, 'Link or idea', 20000, !b?.images?.length), subject: b.subject ? text(b.subject, 'Subject', 40, true) : '', images: checkImages(b.images) });
 
-/** Adds one problem made from a link or an idea. Only `links` are opened, never links found elsewhere. */
-export async function addProblem(setId, { request, subject, links, guidance = '', images = [] }) {
-  const p = blank({ title: 'New problem', subject, kind: '', difficulty: '', topic: '', quote: '', request, guidance, links });
+const fromRequest = (b) => blank({ title: 'New problem', kind: '', difficulty: '', topic: '', quote: '', guidance: '', ...b });
+async function queue(setId, ps, images) {
   await updateSet(setId, (s) => {
     if (s.status !== 'ready') throw new Invalid('Wait until this set is planned');
-    if (s.problems.length >= FULL) throw new Invalid('This set is full. Start another one.');
-    s.problems.push(p);
+    if (s.problems.length + ps.length > FULL) throw new Invalid(s.problems.length >= FULL ? 'This set is full. Start another one.' : `This set has room for ${FULL - s.problems.length} more problems`);
+    s.problems.push(...ps);
   });
-  if (images.length) await addImages(setId, p.id, images);
-  tracked(setId, (job) => runQueued(setId, [p.id], job));
-  return p.id;
+  if (images.length) for (const p of ps) await addImages(setId, p.id, images);
+  tracked(setId, (job) => runQueued(setId, ps.map((p) => p.id), job));
+  return ps.map((p) => p.id);
 }
+
+/** Adds one problem made from a link or an idea. Only `links` are opened, never links found elsewhere. */
+export const addProblem = async (setId, { request, subject, links, guidance = '', images = [] }) => (await queue(setId, [fromRequest({ request, subject, links, guidance })], images))[0];
+
+/** Adds one problem for each link. Each sees the request's own words and its one link, never the other links. */
+export const addPerLink = (setId, { request, subject, links, images = [] }) => queue(setId, links.map((l) => fromRequest({ request: `${dropLinks(request)}\n${l}`.trim(), subject, links: [l] })), images);
 
 /** Writes a ready problem again from what the candidate says is wrong, plus any new screenshots. Kind stays the same. */
 export async function reviseProblem(setId, pid, body) {

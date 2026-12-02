@@ -111,7 +111,7 @@ export function htmlToText(html) {
     .join('\n');
 }
 
-export const findLinks = (text) => [...new Set((text.match(/\bhttps?:\/\/[^\s<>"'`\])}]+/gi) ?? []).map((u) => u.replace(/[.,;:!?]+$/, '')))].slice(0, 3);
+export const findLinks = (text, max = 3) => [...new Set((text.match(/\bhttps?:\/\/[^\s<>"'`\])}]+/gi) ?? []).map((u) => u.replace(/[.,;:!?]+$/, '')))].slice(0, max);
 export const dropLinks = (text) => text.replace(/\b(?:https?:\/\/|www\.)\S+/gi, '').trim();
 
 /** Returns the readable text of a public page. Throws LinkError with a message for the user. */

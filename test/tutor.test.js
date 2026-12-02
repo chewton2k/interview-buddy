@@ -135,6 +135,21 @@ test('a link becomes a verified problem in the chosen subject', async () => {
   assert.equal((await call('GET', '/sets')).json.sets.filter((x) => x.company === 'My problems').length, 1);
 });
 
+test('several links become one problem each, with the words around them', async () => {
+  replies([{ match: 'A candidate asked', reply: brief({ subject: 'Quant', kind: 'written' }) }, { match: 'Write one', reply: written() }]);
+  const links = [1, 2, 3].map((n) => `${link}?n=${n}`);
+  const r = await block(async () => {
+    const r = (await call('POST', '/problems', { request: `drill dynamic programming\n${links.join('\n')}`, subject: '' })).json;
+    await settled(r.setId);
+    return r;
+  });
+  assert.equal(r.ids.length, 3);
+  const made = (await readSet(r.setId)).problems.filter((p) => r.ids.includes(p.id));
+  assert.deepEqual(made.map((p) => p.links), links.map((l) => [l]));
+  assert.deepEqual(made.map((p) => p.request), links.map((l) => `drill dynamic programming\n${l}`));
+  assert.ok(made.every((p) => p.status === 'ready'));
+});
+
 test('a link that cannot be opened fails with advice and can be retried', async () => {
   const set = await personalSet();
   clearCalls();
