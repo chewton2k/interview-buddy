@@ -296,7 +296,8 @@ const blank = (b) => ({ id: randomUUID(), ...b, status: 'queued', step: null, er
 
 const FULL = 100;
 const jobs = new Map();
-const STOPS = ['auth', 'rate', 'timeout', 'missing'];
+// A slow problem fails alone; only account-wide trouble stops the rest of the set.
+const STOPS = ['auth', 'rate', 'missing'];
 let busy = 0;
 const line = [];
 async function turn(fn) {

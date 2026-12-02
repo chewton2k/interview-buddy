@@ -128,7 +128,10 @@ export function track(child) {
   for (const e of ['close', 'error']) child.on(e, () => running.delete(child));
 }
 
-function runCli(command, args, { input = '', cwd = os.tmpdir(), signal, timeout = 600000 } = {}) {
+// Codex can spend well over 10 minutes writing and checking one hard problem.
+const LIMIT = 30 * 60000;
+
+function runCli(command, args, { input = '', cwd = os.tmpdir(), signal, timeout = LIMIT } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new ProviderError('aborted', 'Stopped'));
     const child = spawn(command, args, { cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
@@ -158,7 +161,7 @@ function runCli(command, args, { input = '', cwd = os.tmpdir(), signal, timeout 
 }
 
 /** Calls one local CLI and returns the object it produced for `schema`. Throws ProviderError. */
-export async function ask({ provider, model, effort, prompt, schema, images = [], signal, timeout = 600000 }) {
+export async function ask({ provider, model, effort, prompt, schema, images = [], signal, timeout = LIMIT }) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'interview-buddy-ask-'));
   try {
     const value = await PROVIDERS[provider].call({ model, effort, prompt, schema, images, dir, signal, timeout });
